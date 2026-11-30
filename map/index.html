@@ -157,6 +157,25 @@
   .legend-mini .row + .row { margin-top: 4px; }
   .legend-mini span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .legend-mini .note { color: var(--color-ink-muted); margin-top: 4px; }
+  .legend-mini .sw { width: 22px; height: 12px; border-radius: 3px; border: 1px solid rgba(16,24,40,.12); display: inline-block; }
+  .legend-mini .ramp { display: flex; gap: 6px; align-items: flex-start; }
+  .legend-mini .ramp span { flex-direction: column; align-items: flex-start; gap: 2px; min-width: 46px; font-variant-numeric: tabular-nums; }
+  .legend-mini .ramp .sw { width: 46px; }
+
+  /* state view controls */
+  .state-bar { position: absolute; top: var(--sp-3); left: 64px; z-index: 900; display: none; align-items: center; gap: var(--sp-2); background: rgba(255,255,255,.96); border: 1px solid var(--color-line); border-radius: var(--radius); padding: 6px var(--sp-2) 6px var(--sp-3); box-shadow: var(--shadow); font-size: var(--fs-sm); max-width: calc(100% - 88px); }
+  main.states .state-bar { display: flex; }
+  .state-bar label { font-weight: 600; white-space: nowrap; }
+  .state-bar select { width: auto; min-height: 36px; }
+  .btn-primary { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary); }
+  .btn-primary:hover { background: #18598c; }
+  .btn[aria-pressed="true"] { background: #fdf0e4; border-color: #e8873a; color: #8a4410; }
+  .agency-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; }
+  .agency-list button { width: 100%; display: flex; align-items: center; gap: var(--sp-2); border: 0; background: none; padding: 6px 4px; border-radius: 6px; text-align: left; font-size: var(--fs-sm); min-height: 36px; }
+  .agency-list button:hover { background: var(--color-surface-alt); }
+  .agency-list .num { margin-left: auto; color: var(--color-ink-muted); }
+  .line-note { font-size: var(--fs-xs); color: var(--color-ink-muted); margin: 6px 0 0; }
+  #map.lines-on .marker:not(.sel) { opacity: .28; }
   #status { position: absolute; inset: 0; display: grid; place-items: center; z-index: var(--z-overlay); background: rgba(243,245,247,.9); text-align: center; padding: var(--sp-5); }
   .spinner { width: 28px; height: 28px; border: 3px solid var(--color-line); border-top-color: var(--color-primary); border-radius: 50%; animation: spin .8s linear infinite; margin: 0 auto var(--sp-3); }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -206,7 +225,8 @@
       <button type="button" data-s="2026-11" aria-pressed="true">November 2026</button>
     </div>
     <div class="seg" role="group" aria-label="View">
-      <button type="button" data-v="map" aria-pressed="true">Map</button>
+      <button type="button" data-v="map" aria-pressed="true">Dots</button>
+      <button type="button" data-v="states" aria-pressed="false">States</button>
       <button type="button" data-v="list" id="list-toggle" aria-pressed="false">List</button>
     </div>
     <form class="search" role="search" id="search-form">
@@ -266,6 +286,15 @@
   <main id="main">
     <div id="map" role="region" aria-label="Map of agencies. Use the List view for a keyboard-friendly table of the same agencies." tabindex="0"></div>
     <div id="list" role="region" aria-label="Agency list"></div>
+    <div class="state-bar" id="state-bar">
+      <label for="state-metric">Color states by</label>
+      <select id="state-metric">
+        <option value="score">Average disclosure score</option>
+        <option value="thick">% sharing with 20+ states</option>
+        <option value="fed">% listing a federal recipient</option>
+        <option value="count">Number of portals</option>
+      </select>
+    </div>
     <div class="legend-mini" id="legend" aria-hidden="true"></div>
     <div id="details" role="dialog" aria-modal="false" aria-labelledby="d-title"></div>
     <div id="status" role="status"><div><div class="spinner"></div>Loading agencies…</div></div>
@@ -288,6 +317,20 @@ const FEATURES = [
 ];
 const SNAP_NAME = { '2026-03': 'March 2026', '2026-11': 'November 2026' };
 const DOT = 18, HIT = 26;
+
+// ---------- state view config ----------
+const STATE_ABBR = { Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY' };
+const BLUES = ['#eff3ff', '#bdd7e7', '#6baed6', '#3182bd', '#08519c'];
+const ORANGES = ['#feedde', '#fdbe85', '#fd8d3c', '#e6550d', '#a63603'];
+const NO_DATA = '#F3F5F7', TOO_FEW = '#D5DAE0', MIN_SCORED = 5;
+const PCT_BREAKS = [10, 20, 35, 50], PCT_LABELS = ['<10%', '10–20', '20–35', '35–50', '50%+'];
+const METRICS = {
+  score: { label: 'Average disclosure score', ramp: BLUES, breaks: [3.5, 4, 4.5, 5], labels: ['<3.5', '3.5–4', '4–4.5', '4.5–5', '5+'], value: s => s.avg, fmt: v => v.toFixed(1) + ' / 6', scored: true },
+  thick: { label: 'Share with 20+ other states', ramp: ORANGES, breaks: PCT_BREAKS, labels: PCT_LABELS, value: s => s.pctThick, fmt: v => Math.round(v) + '%', scored: true },
+  fed: { label: 'List a federal recipient', ramp: ORANGES, breaks: PCT_BREAKS, labels: PCT_LABELS, value: s => s.pctFed, fmt: v => Math.round(v) + '%', scored: true },
+  count: { label: 'Number of portals', ramp: BLUES, breaks: [10, 25, 50, 100], labels: ['1–9', '10–24', '25–49', '50–99', '100+'], value: s => s.n, fmt: v => fmt(v), scored: false },
+};
+const binOf = (v, breaks) => breaks.filter(b => v >= b).length;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ICON = {
@@ -325,6 +368,9 @@ const sym = (o, sz = 16) => markerSVG(Object.assign({ status: 'Scored', fill_ban
 // ---------- state ----------
 let rows = [], byAgency = new Map(), offsets = new Map(), markers = new Map(), nameIndex = new Map();
 let snap = '2026-11', view = 'map', selected = null, lastShown = [];
+let selectedState = null, stateMetric = 'score', stateStats = new Map(), showLines = false;
+const stateGeo = new Map();   // abbr -> { name, feature, centroid: [lat, lon], bounds }
+let statesLayer = null;
 let sort = { key: 'name', dir: 'ascending' };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -359,6 +405,115 @@ fetch('https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/nation-10m.json').then(r => r
   L.polygon(holes, { pane: 'mask', color: '#9aa3ad', weight: 1, fill: false, interactive: false }).addTo(map);
 }).catch(() => { /* the map still works without the mask; panning stays limited to the U.S. */ });
 const layer = L.layerGroup().addTo(map);
+
+// Sharing lines sit above the mask but below the dots
+map.createPane('lines').style.zIndex = 560;
+const linesLayer = L.layerGroup().addTo(map);
+const destLayer = L.layerGroup().addTo(map);
+
+// ---------- U.S. states (choropleth + line endpoints) ----------
+function ringCentroid(ring) {
+  let a = 0, x = 0, y = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x0, y0] = ring[j], [x1, y1] = ring[i], f = x0 * y1 - x1 * y0;
+    a += f; x += (x0 + x1) * f; y += (y0 + y1) * f;
+  }
+  return { area: Math.abs(a / 2), c: [y / (3 * a), x / (3 * a)] };
+}
+fetch('https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json').then(r => r.json()).then(topo => {
+  const feats = topojson.feature(topo, topo.objects.states).features;
+  for (const f of feats) {
+    const abbr = STATE_ABBR[f.properties.name]; if (!abbr) continue;
+    const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
+    const biggest = polys.map(p => ringCentroid(p[0])).sort((a, b) => b.area - a.area)[0];
+    f.properties.abbr = abbr;
+    stateGeo.set(abbr, { name: f.properties.name, feature: f, centroid: biggest.c, bounds: L.geoJSON(f).getBounds() });
+  }
+  statesLayer = L.geoJSON(feats.filter(f => f.properties.abbr), {
+    style: stateStyle,
+    onEachFeature: (f, lyr) => {
+      lyr.bindTooltip(() => stateTip(f.properties.abbr), { className: 'tip', sticky: true, opacity: 1 });
+      lyr.on('click', () => selectState(f.properties.abbr));
+      lyr.on('mouseover', () => lyr.setStyle({ weight: 2.5, color: '#173A67' }));
+      lyr.on('mouseout', () => statesLayer.resetStyle(lyr));
+    },
+  });
+  if (rows.length) render();
+}).catch(() => { /* state view and sharing lines need this file; the dot map still works without it */ });
+
+function stateStats_(list) {
+  const out = new Map();
+  for (const r of list) {
+    if (!out.has(r.state)) out.set(r.state, { n: 0, scored: [], removed: 0 });
+    const s = out.get(r.state); s.n++;
+    if (r.status === 'Scored') s.scored.push(r);
+    if (r.status === 'Removed') s.removed++;
+  }
+  for (const s of out.values()) {
+    const sc = s.scored, k = sc.length || 1;
+    s.avg = sc.reduce((t, r) => t + +r.score, 0) / k;
+    s.pctThick = 100 * sc.filter(r => r.ring_class === 'thick').length / k;
+    s.pctFed = 100 * sc.filter(r => r.federal_flag === '1').length / k;
+    s.pctPolicy = 100 * sc.filter(r => r.f_policy === '1').length / k;
+    const miss = {};
+    for (const r of sc) for (const m of (r.missing_features || '').split('; ').filter(Boolean)) miss[m] = (miss[m] || 0) + 1;
+    s.topMissing = Object.entries(miss).sort((a, b) => b[1] - a[1])[0] || null;
+  }
+  return out;
+}
+function stateColor(abbr) {
+  const s = stateStats.get(abbr), m = METRICS[stateMetric];
+  if (!s || !s.n) return NO_DATA;
+  if (m.scored && s.scored.length < MIN_SCORED) return TOO_FEW;
+  return m.ramp[binOf(m.value(s), m.breaks)];
+}
+function stateStyle(f) {
+  const sel = f.properties.abbr === selectedState;
+  return { fillColor: stateColor(f.properties.abbr), fillOpacity: 0.9, color: sel ? '#173A67' : '#ffffff', weight: sel ? 3 : 1 };
+}
+function stateValueText(abbr) {
+  const s = stateStats.get(abbr), m = METRICS[stateMetric];
+  if (!s || !s.n) return 'No portals match the filters';
+  if (m.scored && s.scored.length < MIN_SCORED) return `Fewer than ${MIN_SCORED} scored agencies (${s.scored.length})`;
+  return `${m.label}: ${m.fmt(m.value(s))}`;
+}
+function stateTip(abbr) {
+  const g = stateGeo.get(abbr), s = stateStats.get(abbr);
+  return `<b>${esc(g.name)}</b><br><small>${esc(stateValueText(abbr))}${s && s.n ? ` · ${fmt(s.n)} portals` : ''}</small>`;
+}
+function selectState(abbr) {
+  selectedState = abbr;
+  if (statesLayer) statesLayer.setStyle(stateStyle);
+  showDetails(true); writeHash();
+}
+
+// ---------- sharing lines for the selected agency ----------
+function arc(a, b) {
+  const [y0, x0] = a, [y1, x1] = b, dx = x1 - x0, dy = y1 - y0;
+  const cx = (x0 + x1) / 2 - dy * 0.22, cy = (y0 + y1) / 2 + dx * 0.22, pts = [];
+  for (let t = 0; t <= 1.0001; t += 1 / 24) pts.push([(1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1, (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x1]);
+  return pts;
+}
+function lineTargets(r) {
+  return (r.other_states_list || '').split('; ').map(s => s.trim()).filter(s => s && s !== r.state);
+}
+function drawLines(fit) {
+  linesLayer.clearLayers(); destLayer.clearLayers(); $('map').classList.remove('lines-on');
+  const r = selected && byAgency.get(selected)?.get(snap);
+  if (!showLines || view !== 'map' || !r || r.status !== 'Scored' || !stateGeo.size || !lineTargets(r).length) return;
+  $('map').classList.add('lines-on');
+  const from = [+r.lat, +r.lon], dashed = r.ring_dashed === '1';
+  const pts = [from];
+  for (const st of lineTargets(r)) {
+    const g = stateGeo.get(st); if (!g) continue;
+    L.geoJSON(g.feature, { pane: 'overlayPane', interactive: false, style: { fillColor: '#E8873A', fillOpacity: 0.12, color: '#E8873A', weight: 0.6, opacity: 0.5 } }).addTo(destLayer);
+    L.polyline(arc(from, g.centroid), { pane: 'lines', color: '#C2560C', weight: 1.8, opacity: 0.8, dashArray: dashed ? '6 5' : null, interactive: false }).addTo(linesLayer);
+    L.circleMarker(g.centroid, { pane: 'lines', radius: 4, color: '#ffffff', weight: 1.5, fillColor: '#C2560C', fillOpacity: 1 })
+      .bindTooltip(`${esc(g.name)}`, { className: 'tip', direction: 'top', opacity: 1 }).addTo(linesLayer);
+    pts.push(g.centroid);
+  }
+  if (fit && pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 7, animate: !reduceMotion });
+}
 
 // ---------- filters (read from the DOM so reset/hash restore are trivial) ----------
 function readFilters() {
@@ -408,6 +563,7 @@ function render() {
   const f = readFilters();
   $('title-date').textContent = SNAP_NAME[snap];
   $('main').classList.toggle('listing', view === 'list');
+  $('main').classList.toggle('states', view === 'states');
   document.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === snap));
   document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === view));
   const nov = snap === '2026-11';
@@ -425,11 +581,23 @@ function render() {
     layer.addLayer(m); markers.set(r.agency_id, m);
   }
 
-  $('count').textContent = `showing ${fmt(shown.length)} of ${fmt(base.length)} agencies`;
+  // State view: color states from the filtered rows (the State dropdown picks a state instead of filtering)
+  if (view === 'states') {
+    if (map.hasLayer(layer)) map.removeLayer(layer);
+    stateStats = stateStats_(base.filter(r => passes(r, { ...f, state: '' })));
+    if (f.state) selectedState = f.state;
+    if (statesLayer) { if (!map.hasLayer(statesLayer)) statesLayer.addTo(map); statesLayer.setStyle(stateStyle); }
+    const nStates = [...stateStats.values()].filter(s => s.n).length;
+    $('count').textContent = `${fmt([...stateStats.values()].reduce((t, s) => t + s.n, 0))} agencies in ${nStates} states`;
+  } else {
+    if (statesLayer && map.hasLayer(statesLayer)) map.removeLayer(statesLayer);
+    if (!map.hasLayer(layer)) layer.addTo(map);
+    $('count').textContent = `showing ${fmt(shown.length)} of ${fmt(base.length)} agencies`;
+  }
   const n = activeFilterCount(); $('active-n').hidden = !n; $('active-n').textContent = n;
   updateCounts(base); updateSummary(shown); renderLegend();
   if (view === 'list') renderList();
-  showDetails(false); writeHash();
+  showDetails(false); drawLines(false); writeHash();
 }
 
 function updateCounts(base) {
@@ -464,7 +632,17 @@ function updateSummary(shown) {
 }
 
 function renderLegend() {
-  $('legend').innerHTML = `
+  if (view === 'states') {
+    const m = METRICS[stateMetric];
+    $('legend').innerHTML = `
+      <div class="row"><b>${SNAP_NAME[snap]} · ${esc(m.label)}</b></div>
+      <div class="row ramp">${m.ramp.map((c, i) => `<span><i class="sw" style="background:${c}"></i>${m.labels[i]}</span>`).join('')}</div>
+      <div class="row">${m.scored ? `<span><i class="sw" style="background:${TOO_FEW}"></i>fewer than ${MIN_SCORED} scored</span>` : ''}<span><i class="sw" style="background:${NO_DATA}"></i>no portals</span></div>
+      <div class="note hide-sm">Click a state for its summary. Uses the agencies your filters and layers include.</div>`;
+    return;
+  }
+  const lineRow = showLines && selected ? `<div class="row"><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2"/></svg>shares with this state</span><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2" stroke-dasharray="4 3"/></svg>inferred from other portals</span></div>` : '';
+  $('legend').innerHTML = lineRow + `
     <div class="row"><b>${SNAP_NAME[snap]}</b>
       ${['6', '5', '4', '0-3'].map(k => `<span>${sym({ fill_band: k }, 14)}${k}</span>`).join('')}</div>
     <div class="row">
@@ -524,11 +702,12 @@ function select(id, { pan = true, focus = true } = {}) {
   if (pan && id) {
     const r = byAgency.get(id).values().next().value;
     const z = Math.max(map.getZoom(), 9);
-    reduceMotion ? map.setView([+r.lat, +r.lon], z) : map.flyTo([+r.lat, +r.lon], z, { duration: 0.8 });
+    if (!(showLines && view === 'map')) reduceMotion ? map.setView([+r.lat, +r.lon], z) : map.flyTo([+r.lat, +r.lon], z, { duration: 0.8 });
   }
-  showDetails(focus); writeHash();
+  showDetails(focus); drawLines(showLines && !!id); renderLegend(); writeHash();
 }
 function closeDetails() {
+  if (view === 'states') { if ($('f-state').value === selectedState) $('f-state').value = ''; selectedState = null; if (statesLayer) statesLayer.setStyle(stateStyle); showDetails(false); writeHash(); $('map').focus(); return; }
   const was = selected; select(null, { pan: false, focus: false });
   const row = was && $('list').querySelector(`[data-open="${CSS.escape(was)}"]`);
   (row || $(view === 'list' ? 'list-toggle' : 'map')).focus();
@@ -575,8 +754,47 @@ function compareBlock(a) {
   return `<h3>Change since March</h3><div class="compare"><span></span><span class="h">Mar 2026</span><span class="h">Nov 2026</span>${g}</div><p class="help">${verdict}</p>`;
 }
 
+function stateDetails() {
+  const g = stateGeo.get(selectedState), s = stateStats.get(selectedState);
+  let h = `<div class="d-head"><button type="button" class="iconbtn" aria-label="Close state summary" data-close>${ICON.close}</button>
+    <h2 id="d-title" tabindex="-1">${esc(g ? g.name : selectedState)}</h2>`;
+  if (!s || !s.n) return h + `<div class="d-sub">${SNAP_NAME[snap]}</div></div><div class="d-body"><p class="muted">No portals in this state match your filters and layers.</p></div>`;
+  const sc = s.scored, pct = (v) => sc.length ? Math.round(v) + '%' : '—';
+  const bands = ['6', '5', '4', '0-3'].map(k => [k, sc.filter(r => r.fill_band === k).length]);
+  const tot = sc.length || 1;
+  const byScore = [...sc].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  const agencyBtn = (r) => `<li><button type="button" data-open-agency="${esc(r.agency_id)}">${sym({ ...r }, 18)}<span>${esc(r.name)}</span><span class="num">${esc(r.score)}/6</span></button></li>`;
+  const missLabel = s.topMissing ? `${(FEATURES.find(x => x[0] === s.topMissing[0]) || [0, s.topMissing[0]])[1]} (${fmt(s.topMissing[1])} of ${fmt(sc.length)})` : '—';
+  h += `<div class="d-sub">${SNAP_NAME[snap]} · ${fmt(s.n)} portals · ${fmt(sc.length)} scored</div>`;
+  if (sc.length) h += `<div class="scorecard"><div><div class="big num">${s.avg.toFixed(1)}<small> / 6 average score</small></div>
+      <div class="dist" role="img" aria-label="${bands.map(([k, c]) => `${c} ${FILL_LABEL[k].toLowerCase()}`).join(', ')}" style="width:260px">${bands.map(([k, c]) => `<span style="width:${(100 * c / tot).toFixed(1)}%;background:${FILL[k]}"></span>`).join('')}</div>
+      <div class="help">${bands.map(([k, c]) => `${fmt(c)} ${FILL_LABEL[k].toLowerCase()}`).join(' · ')}</div></div></div>`;
+  h += `</div><div class="d-body">
+    <h3>At a glance</h3><dl class="kv">
+      <dt>20+ other states</dt><dd><b>${pct(s.pctThick)}</b> of scored agencies</dd>
+      <dt>Federal recipient</dt><dd><b>${pct(s.pctFed)}</b> list one</dd>
+      <dt>Own ALPR policy</dt><dd><b>${pct(s.pctPolicy)}</b> publish one</dd>
+      <dt>Most often missing</dt><dd>${esc(missLabel)}</dd>
+      ${snap === '2026-11' ? `<dt>Removed portals</dt><dd>${fmt(s.removed)}</dd>` : ''}
+    </dl>
+    <p style="margin:var(--sp-3) 0 0"><button type="button" class="btn btn-primary" data-show-state="${esc(selectedState)}">Show these agencies on the map</button></p>`;
+  if (byScore.length) {
+    h += `<h3>Highest scores</h3><ul class="agency-list">${byScore.slice(0, 3).map(agencyBtn).join('')}</ul>`;
+    if (byScore.length > 3) h += `<h3>Lowest scores</h3><ul class="agency-list">${byScore.slice(-3).reverse().map(agencyBtn).join('')}</ul>`;
+  }
+  return h + `<p class="line-note">Based on the agencies your current filters and layers include.</p></div>`;
+}
+
 function showDetails(focus) {
   const el = $('details');
+  if (view === 'states') {
+    const on = !!selectedState;
+    $('main').classList.toggle('has-detail', on);
+    if (!on) { el.classList.remove('open'); el.innerHTML = ''; return; }
+    el.innerHTML = stateDetails(); el.classList.add('open');
+    if (focus) $('d-title').focus({ preventScroll: true });
+    return;
+  }
   $('main').classList.toggle('has-detail', !!(selected && byAgency.has(selected)));
   if (!selected || !byAgency.has(selected)) { el.classList.remove('open'); el.innerHTML = ''; return; }
   const a = byAgency.get(selected), r = a.get(snap);
@@ -609,6 +827,8 @@ function showDetails(focus) {
         <h3>Sharing</h3><dl class="kv">
           <dt>Other states</dt><dd><b>${esc(ringText(r))}</b>${r.n_unresolved && r.n_unresolved !== '0' ? ` <span class="muted">· ${esc(r.n_unresolved)} unresolved names</span>` : ''}</dd>
           ${r.other_states_list ? `<dt>States</dt><dd>${esc(r.other_states_list)}</dd>` : ''}
+          ${lineTargets(r).length ? `<dt>On the map</dt><dd><button type="button" class="btn" data-lines aria-pressed="${showLines}">${showLines ? 'Hide' : 'Show'} sharing lines</button>
+            <p class="line-note">Lines run to the center of each state its recipients are in${r.ring_dashed === '1' ? ', inferred from other portals (dashed)' : ''}. Declared 1:1 sharing only.</p></dd>` : ''}
           <dt>Own list</dt><dd>${r.list_published === '1' ? `Published · ${fmt(r.n_recipients)} names${r.n_stale && r.n_stale !== '0' ? ` (${esc(r.n_stale)} stale)` : ''}` : 'Not published'}</dd>
           ${r.other_portals_naming && r.other_portals_naming !== '0' ? `<dt>Named by</dt><dd>${fmt(r.other_portals_naming)} other portals' inbound lists</dd>` : ''}
           <dt>Federal</dt><dd>${r.federal_flag === '1' ? 'Yes' : r.federal_flag === '0' ? 'No' : '<span class="muted">Unknown (no own list)</span>'}</dd>
@@ -621,6 +841,20 @@ function showDetails(focus) {
   if (focus) $('d-title').focus({ preventScroll: true });
 }
 $('details').addEventListener('click', (e) => {
+  if (e.target.closest('[data-lines]')) {
+    showLines = !showLines; drawLines(showLines); renderLegend(); showDetails(false); writeHash();
+    $('details').querySelector('[data-lines]')?.focus();
+    return;
+  }
+  const showSt = e.target.closest('[data-show-state]');
+  if (showSt) {
+    const st = showSt.dataset.showState, g = stateGeo.get(st);
+    $('f-state').value = st; setView('map');
+    if (g) map.fitBounds(g.bounds, { padding: [24, 24], animate: !reduceMotion });
+    return;
+  }
+  const openA = e.target.closest('[data-open-agency]');
+  if (openA) { setView('map'); select(openA.dataset.openAgency); return; }
   if (e.target.closest('[data-close]')) closeDetails();
   if (e.target.closest('[data-go-nov]')) { snap = '2026-11'; $('lay-new').checked = true; render(); select(selected); }
 });
@@ -645,6 +879,7 @@ function buildUI() {
     .map(r => `<option value="${esc(r.name)}">${esc(r.state)}</option>`).join('');
 
   $('side').addEventListener('change', render);
+  $('state-metric').addEventListener('change', (e) => { stateMetric = e.target.value; render(); });
   $('reset').addEventListener('click', resetFilters);
   document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => { snap = b.dataset.s; render(); }));
   document.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
@@ -672,7 +907,8 @@ function setView(v) {
   view = v;
   $('list').classList.toggle('on', v === 'list');
   $('legend').style.display = v === 'list' ? 'none' : '';
-  if (v === 'map') setTimeout(() => map.invalidateSize(), 0);
+  if (v !== 'list') setTimeout(() => map.invalidateSize(), 0);
+  if (v === 'states' && !selectedState && $('f-state').value) selectedState = $('f-state').value;
   render();
 }
 function findAgency(q) {
@@ -684,6 +920,7 @@ function findAgency(q) {
     return;
   }
   $('search-msg').textContent = '';
+  if (view === 'states') setView('map');
   const a = byAgency.get(id);
   if (!a.has(snap)) snap = '2026-11';
   if (a.get(snap).cohort === 'new') $('lay-new').checked = true;
@@ -711,7 +948,9 @@ function writeHash() {
   const p = new URLSearchParams();
   p.set('s', snap);
   if (selected) p.set('a', selected);
-  if (view === 'list') p.set('v', 'list');
+  if (view !== 'map') p.set('v', view);
+  if (view === 'states') { if (stateMetric !== 'score') p.set('sm', stateMetric); if (selectedState) p.set('ss', selectedState); }
+  if (showLines) p.set('lines', '1');
   if ($('f-state').value) p.set('st', $('f-state').value);
   if ($('lay-new').checked) p.set('new', '1');
   if ($('f-changed').checked) p.set('chg', '1');
@@ -724,6 +963,10 @@ function readHash() {
   if (p.get('new') === '1') $('lay-new').checked = true;
   if (p.get('chg') === '1') $('f-changed').checked = true;
   if (p.get('v') === 'list') { view = 'list'; $('list').classList.add('on'); $('legend').style.display = 'none'; }
+  if (p.get('v') === 'states') view = 'states';
+  if (METRICS[p.get('sm')]) { stateMetric = p.get('sm'); $('state-metric').value = stateMetric; }
+  if (p.get('ss')) selectedState = p.get('ss');
+  if (p.get('lines') === '1') showLines = true;
   const a = p.get('a');
   if (a && byAgency.has(a)) {
     selected = a;
