@@ -368,7 +368,9 @@ const sym = (o, sz = 16) => markerSVG(Object.assign({ status: 'Scored', fill_ban
 // ---------- state ----------
 let rows = [], byAgency = new Map(), offsets = new Map(), markers = new Map(), nameIndex = new Map();
 let snap = '2026-11', view = 'map', selected = null, lastShown = [];
-let selectedState = null, stateMetric = 'score', stateStats = new Map(), showLines = false;
+let selectedState = null, stateMetric = 'score', stateStats = new Map();
+let linesMode = null;   // null | 'share' (who it shares with) | 'receive' (who shares with it)
+let RECV = null;        // map/receiving.json: known senders per agency + coverage-corrected estimate
 const stateGeo = new Map();   // abbr -> { name, feature, centroid: [lat, lon], bounds }
 let statesLayer = null;
 let sort = { key: 'name', dir: 'ascending' };
@@ -497,13 +499,39 @@ function arc(a, b) {
 function lineTargets(r) {
   return (r.other_states_list || '').split('; ').map(s => s.trim()).filter(s => s && s !== r.state);
 }
+function fitLines(pts) {
+  // keep the lines clear of the details panel (right side on desktop, bottom sheet on phones)
+  const open = $('details').classList.contains('open'), wide = innerWidth > 900;
+  const br = open ? (wide ? [$('details').offsetWidth + 40, 40] : [40, $('details').offsetHeight + 20]) : [40, 40];
+  map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [40, 40], paddingBottomRight: br, maxZoom: 7, animate: !reduceMotion });
+}
+function knownSenders(r) {
+  const x = RECV && RECV.snapshots[snap] && RECV.snapshots[snap].agencies[r.agency_id];
+  if (!x) return [];
+  return x.s.map(i => byAgency.get(RECV.ids[i])?.get(snap)).filter(Boolean);
+}
 function drawLines(fit) {
   linesLayer.clearLayers(); destLayer.clearLayers(); $('map').classList.remove('lines-on');
   const r = selected && byAgency.get(selected)?.get(snap);
-  if (!showLines || view !== 'map' || !r || r.status !== 'Scored' || !stateGeo.size || !lineTargets(r).length) return;
+  if (!linesMode || view !== 'map' || !r) return;
+  const to = [+r.lat, +r.lon], pts = [to];
+  if (linesMode === 'receive') {
+    const src = knownSenders(r); if (!src.length) return;
+    $('map').classList.add('lines-on');
+    for (const s of src) {
+      const from = [+s.lat, +s.lon];
+      L.polyline(arc(from, to), { pane: 'lines', color: '#1F6AA5', weight: 1.5, opacity: 0.7, interactive: false }).addTo(linesLayer);
+      L.circleMarker(from, { pane: 'lines', radius: 5, color: '#ffffff', weight: 1.5, fillColor: '#1F6AA5', fillOpacity: 1 })
+        .bindTooltip(`<b>${esc(s.name)}</b><br><small>sends its data to ${esc(r.name)}</small>`, { className: 'tip', direction: 'top', opacity: 1 })
+        .on('click', () => select(s.agency_id, { pan: false })).addTo(linesLayer);
+      pts.push(from);
+    }
+    if (fit && pts.length > 1) fitLines(pts);
+    return;
+  }
+  if (r.status !== 'Scored' || !stateGeo.size || !lineTargets(r).length) return;
   $('map').classList.add('lines-on');
-  const from = [+r.lat, +r.lon], dashed = r.ring_dashed === '1';
-  const pts = [from];
+  const from = to, dashed = r.ring_dashed === '1';
   for (const st of lineTargets(r)) {
     const g = stateGeo.get(st); if (!g) continue;
     L.geoJSON(g.feature, { pane: 'overlayPane', interactive: false, style: { fillColor: '#E8873A', fillOpacity: 0.12, color: '#E8873A', weight: 0.6, opacity: 0.5 } }).addTo(destLayer);
@@ -512,7 +540,7 @@ function drawLines(fit) {
       .bindTooltip(`${esc(g.name)}`, { className: 'tip', direction: 'top', opacity: 1 }).addTo(linesLayer);
     pts.push(g.centroid);
   }
-  if (fit && pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 7, animate: !reduceMotion });
+  if (fit && pts.length > 1) fitLines(pts);
 }
 
 // ---------- filters (read from the DOM so reset/hash restore are trivial) ----------
@@ -641,7 +669,8 @@ function renderLegend() {
       <div class="note hide-sm">Click a state for its summary. Uses the agencies your filters and layers include.</div>`;
     return;
   }
-  const lineRow = showLines && selected ? `<div class="row"><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2"/></svg>shares with this state</span><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2" stroke-dasharray="4 3"/></svg>inferred from other portals</span></div>` : '';
+  const lineRow = linesMode === 'receive' && selected ? `<div class="row"><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#1F6AA5" stroke-width="2"/></svg>sends its data to this agency</span><span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="#1F6AA5" stroke="#fff" stroke-width="1.5"/></svg>known sender (has a portal)</span></div>`
+    : linesMode === 'share' && selected ? `<div class="row"><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2"/></svg>shares with this state</span><span><svg width="26" height="10" aria-hidden="true"><path d="M1 8 Q13 0 25 8" fill="none" stroke="#C2560C" stroke-width="2" stroke-dasharray="4 3"/></svg>inferred from other portals</span></div>` : '';
   $('legend').innerHTML = lineRow + `
     <div class="row"><b>${SNAP_NAME[snap]}</b>
       ${['6', '5', '4', '0-3'].map(k => `<span>${sym({ fill_band: k }, 14)}${k}</span>`).join('')}</div>
@@ -702,9 +731,9 @@ function select(id, { pan = true, focus = true } = {}) {
   if (pan && id) {
     const r = byAgency.get(id).values().next().value;
     const z = Math.max(map.getZoom(), 9);
-    if (!(showLines && view === 'map')) reduceMotion ? map.setView([+r.lat, +r.lon], z) : map.flyTo([+r.lat, +r.lon], z, { duration: 0.8 });
+    if (!(linesMode && view === 'map')) reduceMotion ? map.setView([+r.lat, +r.lon], z) : map.flyTo([+r.lat, +r.lon], z, { duration: 0.8 });
   }
-  showDetails(focus); drawLines(showLines && !!id); renderLegend(); writeHash();
+  showDetails(focus); drawLines(!!linesMode && !!id); renderLegend(); writeHash();
 }
 function closeDetails() {
   if (view === 'states') { if ($('f-state').value === selectedState) $('f-state').value = ''; selectedState = null; if (statesLayer) statesLayer.setStyle(stateStyle); showDetails(false); writeHash(); $('map').focus(); return; }
@@ -785,6 +814,25 @@ function stateDetails() {
   return h + `<p class="line-note">Based on the agencies your current filters and layers include.</p></div>`;
 }
 
+function receivingBlock(r) {
+  if (!RECV) return `<h3>Receives from</h3><p class="help">Loading who shares with this agency…</p>`;
+  const R = RECV.snapshots[snap], src = knownSenders(r);
+  if (!R) return '';
+  const cov = Math.round(100 * R.coverage);
+  if (!src.length) return `<h3>Receives from</h3><p class="help">No known portal names this agency on its sharing list. Only ${cov}% of agencies on sharing lists have a public portal, so senders may still exist.</p>`;
+  const x = R.agencies[r.agency_id];
+  const states = [...new Set(src.map(s => s.state))].sort();
+  const list = [...src].sort((a, b) => a.state.localeCompare(b.state) || a.name.localeCompare(b.name))
+    .map(s => `<button type="button" class="linkbtn" style="margin:0;padding:2px 0;font-weight:500" data-open-agency="${esc(s.agency_id)}">${esc(s.name)}</button>`).join('<br>');
+  return `<h3>Receives from</h3><dl class="kv">
+    <dt>Known senders</dt><dd><b>${fmt(src.length)} portals</b> in ${states.length} state${states.length === 1 ? '' : 's'}</dd>
+    <dt>Estimated total</dt><dd><b>~${fmt(x.est)} agencies</b> <span class="muted">(90% range ${fmt(x.lo)}–${fmt(x.hi)})</span></dd>
+    <dt>On the map</dt><dd><button type="button" class="btn" data-lines="receive" aria-pressed="${linesMode === 'receive'}">${linesMode === 'receive' ? 'Hide' : 'Show'} receiving lines</button>
+      <p class="line-note">A sender is an agency whose public sharing list names this one. Only ${cov}% of agencies on sharing lists have a portal we can read, so the estimate divides the known senders by ${cov}%, assuming the rest behave alike.</p></dd>
+    <dt>Senders</dt><dd><div class="names">${list}</div></dd>
+  </dl>`;
+}
+
 function showDetails(focus) {
   const el = $('details');
   if (view === 'states') {
@@ -827,7 +875,7 @@ function showDetails(focus) {
         <h3>Sharing</h3><dl class="kv">
           <dt>Other states</dt><dd><b>${esc(ringText(r))}</b>${r.n_unresolved && r.n_unresolved !== '0' ? ` <span class="muted">· ${esc(r.n_unresolved)} unresolved names</span>` : ''}</dd>
           ${r.other_states_list ? `<dt>States</dt><dd>${esc(r.other_states_list)}</dd>` : ''}
-          ${lineTargets(r).length ? `<dt>On the map</dt><dd><button type="button" class="btn" data-lines aria-pressed="${showLines}">${showLines ? 'Hide' : 'Show'} sharing lines</button>
+          ${lineTargets(r).length ? `<dt>On the map</dt><dd><button type="button" class="btn" data-lines="share" aria-pressed="${linesMode === 'share'}">${linesMode === 'share' ? 'Hide' : 'Show'} sharing lines</button>
             <p class="line-note">Lines run to the center of each state its recipients are in${r.ring_dashed === '1' ? ', inferred from other portals (dashed)' : ''}. Declared 1:1 sharing only.</p></dd>` : ''}
           <dt>Own list</dt><dd>${r.list_published === '1' ? `Published · ${fmt(r.n_recipients)} names${r.n_stale && r.n_stale !== '0' ? ` (${esc(r.n_stale)} stale)` : ''}` : 'Not published'}</dd>
           ${r.other_portals_naming && r.other_portals_naming !== '0' ? `<dt>Named by</dt><dd>${fmt(r.other_portals_naming)} other portals' inbound lists</dd>` : ''}
@@ -835,15 +883,20 @@ function showDetails(focus) {
           ${names('Federal names', r.federal_names)}${names('Multi-state', r.multistate_names)}${names('Tribal', r.tribal_names)}${names('Flock/test', r.flock_test_names)}
         </dl>`;
     }
-    h += compareBlock(a) + `</div>`;
+    h += receivingBlock(r) + compareBlock(a) + `</div>`;
   }
   el.innerHTML = h; el.classList.add('open');
   if (focus) $('d-title').focus({ preventScroll: true });
 }
 $('details').addEventListener('click', (e) => {
-  if (e.target.closest('[data-lines]')) {
-    showLines = !showLines; drawLines(showLines); renderLegend(); showDetails(false); writeHash();
-    $('details').querySelector('[data-lines]')?.focus();
+  const lb = e.target.closest('[data-lines]');
+  if (lb) {
+    const mode = lb.dataset.lines;
+    linesMode = linesMode === mode ? null : mode;
+    drawLines(!!linesMode); renderLegend();
+    const scroll = $('details').scrollTop; showDetails(false); $('details').scrollTop = scroll;
+    writeHash();
+    $('details').querySelector(`[data-lines="${mode}"]`)?.focus({ preventScroll: true });
     return;
   }
   const showSt = e.target.closest('[data-show-state]');
@@ -950,7 +1003,7 @@ function writeHash() {
   if (selected) p.set('a', selected);
   if (view !== 'map') p.set('v', view);
   if (view === 'states') { if (stateMetric !== 'score') p.set('sm', stateMetric); if (selectedState) p.set('ss', selectedState); }
-  if (showLines) p.set('lines', '1');
+  if (linesMode) p.set('lines', linesMode);
   if ($('f-state').value) p.set('st', $('f-state').value);
   if ($('lay-new').checked) p.set('new', '1');
   if ($('f-changed').checked) p.set('chg', '1');
@@ -966,7 +1019,8 @@ function readHash() {
   if (p.get('v') === 'states') view = 'states';
   if (METRICS[p.get('sm')]) { stateMetric = p.get('sm'); $('state-metric').value = stateMetric; }
   if (p.get('ss')) selectedState = p.get('ss');
-  if (p.get('lines') === '1') showLines = true;
+  if (p.get('lines') === '1' || p.get('lines') === 'share') linesMode = 'share';
+  if (p.get('lines') === 'receive') linesMode = 'receive';
   const a = p.get('a');
   if (a && byAgency.has(a)) {
     selected = a;
@@ -991,6 +1045,8 @@ function load() {
       }
       computeOffsets(); buildUI(); readHash(); render();
       $('status').style.display = 'none';
+      fetch('receiving.json').then(r => r.json()).then(d => { RECV = d; showDetails(false); drawLines(linesMode === 'receive'); renderLegend(); })
+        .catch(() => { RECV = { ids: [], snapshots: {} }; showDetails(false); });
     },
     error: (err) => fail(`Couldn't load agencies.csv (${esc(err && err.message || err)}).`),
   });
